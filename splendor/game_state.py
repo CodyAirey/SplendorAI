@@ -1,8 +1,8 @@
 # game_state.py
 from dataclasses import dataclass, field
 from typing import List, Dict
-from card import Card
-from noble import Noble
+from splendor.card import Card
+from splendor.noble import Noble
 
 @dataclass
 class Player:

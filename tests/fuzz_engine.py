@@ -22,9 +22,9 @@ import argparse, random, sys, traceback, itertools, re
 from typing import List, Tuple, Any, Dict
 from collections import Counter
 
-from loader import load_initial_state
-from engine import check_all_available_moves, apply_move, GEM_ORDER
-from game_state import GameState
+from splendor.loader import load_initial_state
+from splendor.engine import check_all_available_moves, apply_move, GEM_ORDER
+from splendor.game_state import GameState
 
 ACCEPT_PREFIXES = (
     "Took", "Reserved", "Purchased", "Force Bought", "Turn skipped",
@@ -57,7 +57,7 @@ def enumerate_table_moves(state: GameState) -> List[Tuple[str, Any]]:
         if hasattr(state, "row_to_table_and_deck"):
             table, _, _ = state.row_to_table_and_deck(row)
         else:
-            from engine import row_to_table_and_deck
+            from splendor.engine import row_to_table_and_deck
             table, _, _ = row_to_table_and_deck(state, row)
         for col, _c in enumerate(table):
             moves.append(("BUY", (row, col)))

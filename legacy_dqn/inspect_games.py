@@ -11,11 +11,11 @@ import os
 import pickle
 import torch
 
-from loader import load_initial_state, load_valid_str_moves
-from move_parser import parse_move
-from engine import apply_move, row_to_table_and_deck
-from game_state import GameState
-import deepqmodel as dq
+from splendor.loader import load_initial_state, load_valid_str_moves
+from splendor.move_parser import parse_move
+from splendor.engine import apply_move, row_to_table_and_deck
+from splendor.game_state import GameState
+from legacy_dqn import deepqmodel as dq
 
 dq.ACTION_STRINGS = load_valid_str_moves()
 if not dq.ACTION_STRINGS:

@@ -1,5 +1,5 @@
 import os
-from loader import load_valid_str_moves
+from splendor.loader import load_valid_str_moves
 
 # Cheat codes
 FORCE_BUY = "FB("

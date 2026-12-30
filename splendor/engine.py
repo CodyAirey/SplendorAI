@@ -1,7 +1,7 @@
 # engine.py
 from typing import Dict, List, Tuple, Any
-from game_state import GameState, Player
-from card import Card
+from splendor.game_state import GameState, Player
+from splendor.card import Card
 from itertools import combinations
 import random
 
