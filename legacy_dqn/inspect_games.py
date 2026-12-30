@@ -3,7 +3,7 @@ Inspect games played by a saved hero checkpoint.
 Loads a checkpoint, runs N games with hero (greedy) vs random opponents,
 and writes a trace file per game: turns, who moved, state summaries, actions, results.
 Also saves a .replay file per game (initial state + move list + state_snapshots) for
-UI replay: python initalize_ui.py traces/game_001.replay
+UI replay: python main.py traces/game_001.replay
 """
 import argparse
 import copy
@@ -12,16 +12,11 @@ import pickle
 import torch
 
 from splendor.loader import load_initial_state, load_valid_str_moves
-from splendor.move_parser import parse_move
 from splendor.engine import apply_move, row_to_table_and_deck
 from splendor.game_state import GameState
 from legacy_dqn import deepqmodel as dq
 
-dq.ACTION_STRINGS = load_valid_str_moves()
-if not dq.ACTION_STRINGS:
-    raise FileNotFoundError("data/possible_moves.txt not found")
-dq.ACTIONS_PARSED = [dq.canon_action(parse_move(s)) for s in dq.ACTION_STRINGS]
-dq.N_ACTIONS = len(dq.ACTION_STRINGS)
+ACTIONS = dq.ActionSpace(load_valid_str_moves(), dq.canon_action)
 
 MAX_TURNS_DEFAULT = 500
 GEM_ORDER = ["diamond", "sapphire", "emerald", "ruby", "onyx"]
@@ -113,10 +108,10 @@ def run_inspect(
     ckpt = torch.load(checkpoint_path, map_location=device)
     n_obs = ckpt["n_obs"]
     n_actions = ckpt["n_actions"]
-    if n_actions != dq.N_ACTIONS:
+    if n_actions != ACTIONS.n_actions:
         raise ValueError(
             "Checkpoint n_actions=%d does not match current action list length %d"
-            % (n_actions, dq.N_ACTIONS)
+            % (n_actions, ACTIONS.n_actions)
         )
 
     policy_net = dq.DQN(n_obs, n_actions).to(device)
@@ -148,7 +143,7 @@ def run_inspect(
             turn = 0
             while not state.game_over and turn < max_turns:
                 active_idx = state.active_idx
-                n_legal = dq.legal_action_mask(state).sum()
+                n_legal = dq.legal_action_mask(state, ACTIONS.parsed).sum()
 
                 bank_str = _bank_summary(state.bank)
                 state_line = " ".join(
@@ -157,12 +152,12 @@ def run_inspect(
                 )
 
                 if active_idx == hero_idx:
-                    action_idx = dq.select_greedy_action_with_net(state, policy_net, device, turn=turn)
+                    action_idx = dq.select_greedy_action_with_net(state, policy_net, device, ACTIONS, turn=turn)
                 else:
-                    action_idx = dq.sample_random_legal_action_index(state)
+                    action_idx = dq.sample_random_legal_action_index(state, ACTIONS)
 
-                move = dq.ACTIONS_PARSED[action_idx]
-                action_str = dq.ACTION_STRINGS[action_idx] if action_idx < len(dq.ACTION_STRINGS) else str(move)
+                move = ACTIONS.parsed[action_idx]
+                action_str = ACTIONS.strings[action_idx] if action_idx < len(ACTIONS.strings) else str(move)
 
                 buy_card = _get_buy_card(state, move)
                 card_suffix = _card_info(buy_card) if buy_card else ""
@@ -209,7 +204,7 @@ def run_inspect(
         print("Wrote %s and %s (%d turns, game_over=%s)" % (trace_path, replay_path, turn, state.game_over))
 
     print("Done. Trace files in %s" % trace_dir)
-    print("Replay in UI: python initalize_ui.py <trace_dir>/game_NNN.replay")
+    print("Replay in UI: python main.py <trace_dir>/game_NNN.replay")
 
 
 def main():
