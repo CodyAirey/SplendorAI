@@ -75,6 +75,9 @@ def load_initial_state(playerCount: int) -> GameState:
 
     random.shuffle(deck_t1); random.shuffle(deck_t2); random.shuffle(deck_t3); random.shuffle(nobles)
 
+    # Only players+1 nobles are in play; the rest go back in the box.
+    nobles = nobles[:playerCount + 1]
+
     table_t1 = _deal_tableau(deck_t1, n=4)
     table_t2 = _deal_tableau(deck_t2, n=4)
     table_t3 = _deal_tableau(deck_t3, n=4)

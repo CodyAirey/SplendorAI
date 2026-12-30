@@ -257,7 +257,7 @@ def apply_purchase(state: GameState, row: int, col: int) -> str:
     if row == "R":
         if not (0 <= col < len(p.reserved)):
             return "Invalid BUY: reserve index."
-        card = p.reserved.pop(col)
+        card = p.reserved[col]
 
     # --- Buying from table ---
     else:
@@ -294,6 +294,7 @@ def apply_purchase(state: GameState, row: int, col: int) -> str:
     if not player_can_afford(p, card):
         return "Cannot afford that reserved card."
 
+    p.reserved.pop(col)
     paid = pay_for_card(p, card)
     for g, n in paid.items():
         if n:
@@ -310,8 +311,22 @@ def apply_purchase(state: GameState, row: int, col: int) -> str:
     return over_msg or "Purchased from reserve."
 
 
-def handle_coin_overflow(state: GameState, totalPlayerCoins) -> Dict[str, int]:
+def handle_coin_overflow(state: GameState, totalPlayerCoins, returns: Dict[str, int] = None) -> Dict[str, int]:
+    """
+    Return tokens to the bank until the active player holds 10.
+    `returns` is the player's own choice ({gem: count}); without a valid one,
+    a heuristic picks (used by the bots and by training).
+    """
     p = state.players[state.active_idx]
+
+    if returns is not None:
+        chosen = {g: int(n) for g, n in returns.items() if int(n) > 0}
+        if (sum(chosen.values()) == totalPlayerCoins - 10
+                and all(p.tokens.get(g, 0) >= n for g, n in chosen.items())):
+            for g, n in chosen.items():
+                p.tokens[g] -= n
+                state.bank[g] = state.bank.get(g, 0) + n
+            return chosen
 
      # heuristic discard: try to keep tokens needed for purchasable cards
     over = totalPlayerCoins - 10
@@ -386,7 +401,7 @@ def handle_coin_overflow(state: GameState, totalPlayerCoins) -> Dict[str, int]:
 
     return returned
 
-def apply_reserve(state: GameState, row: int, col: int) -> str:
+def apply_reserve(state: GameState, row: int, col: int, returns: Dict[str, int] = None) -> str:
     p = state.players[state.active_idx]
     if len(p.reserved) >= 3:
         return "You already have 3 reserved cards."
@@ -414,14 +429,14 @@ def apply_reserve(state: GameState, row: int, col: int) -> str:
         over_msg = _advance_turn(state)
         return over_msg or "Reserved, +1 Gold."
     else:
-        returned = handle_coin_overflow(state, total)
+        returned = handle_coin_overflow(state, total, returns)
         discards_msg = ", ".join(f"{g}:{n}" for g, n in returned.items() if n > 0)
         over_msg = _advance_turn(state)
         return over_msg or ("Reserved, +1 Gold." + (f" Discarded ({discards_msg})." if discards_msg else ""))
 
 
 
-def apply_take2(state: GameState, gem: str) -> str:
+def apply_take2(state: GameState, gem: str, returns: Dict[str, int] = None) -> str:
     g = _norm(gem)
     if g == "gold": return "Cannot take gold with TAKE action."
     if state.bank.get(g, 0) < 4:
@@ -437,12 +452,12 @@ def apply_take2(state: GameState, gem: str) -> str:
         over_msg = _advance_turn(state)
         return over_msg or f"Took 2 {g}."
     else:
-        returned = handle_coin_overflow(state, total)
+        returned = handle_coin_overflow(state, total, returns)
         discards_msg = ", ".join(f"{gg}:{n}" for gg, n in returned.items() if n > 0)
         over_msg = _advance_turn(state)
         return over_msg or (f"Took 2 {g}." + (f" Discarded ({discards_msg})." if discards_msg else ""))
 
-def apply_take3(state: GameState, gems: Tuple[str, str, str]) -> str:
+def apply_take3(state: GameState, gems: Tuple[str, str, str], returns: Dict[str, int] = None) -> str:
     gs = [_norm(x) for x in gems]
     if len(set(gs)) != 3 or "gold" in gs:
         return "TAKE_3 must be 3 distinct non-gold colours."
@@ -465,7 +480,7 @@ def apply_take3(state: GameState, gems: Tuple[str, str, str]) -> str:
         over_msg = _advance_turn(state)
         return over_msg or f"Took {', '.join(gs)}."
     else:
-        returned = handle_coin_overflow(state, total)
+        returned = handle_coin_overflow(state, total, returns)
         discards_msg = ", ".join(f"{gg}:{n}" for gg, n in returned.items() if n > 0)
         over_msg = _advance_turn(state)
         return over_msg or (f"Took {', '.join(gs)}." + (f" Discarded ({discards_msg})." if discards_msg else ""))
@@ -518,13 +533,14 @@ def check_all_available_moves(state: GameState) -> List[Move]:
 
 # --- public API ----------------------------------------------------------
 
-def apply_move(state: GameState, parsed_move) -> str:
+def apply_move(state: GameState, parsed_move, returns: Dict[str, int] = None) -> str:
     """
     parsed_move comes from your parse_move(), e.g.:
       ("TAKE_2", "D")
       ("TAKE_3", ("D","S","E"))
       ("BUY", (row, col))
       ("RESERVE", (row, col))
+    `returns` optionally says which tokens to hand back if the move goes over 10.
     Returns a short status string; mutates state in place.
     """
     kind, payload = parsed_move
@@ -534,23 +550,22 @@ def apply_move(state: GameState, parsed_move) -> str:
         return summary
 
     if kind == "TAKE_2":
-        return apply_take2(state, payload)
+        return apply_take2(state, payload, returns)
 
     if kind == "TAKE_3":
         # payload is a 3-tuple of gem letters/names
-        return apply_take3(state, payload)
+        return apply_take3(state, payload, returns)
 
     if kind == "RESERVE":
         row, col = payload
-        return apply_reserve(state, int(row), int(col))
+        return apply_reserve(state, int(row), int(col), returns)
 
     if kind == "BUY":
         row, col = payload
         return apply_purchase(state, row, col)
         
     if kind == "SKIP":
-        state.active_idx = (state.active_idx + 1) % len(state.players)
-        return "Turn skipped."
+        return _advance_turn(state) or "Turn skipped."
 
     if kind == "SET_COINS":
         _set_coins(state, payload)
