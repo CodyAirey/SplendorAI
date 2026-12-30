@@ -1,302 +1,360 @@
 # ui_components.py
-# Splendor-style UI scaffold for Pygame with centred nobles, deck piles,
-# card grid, bottom-centred coin row, dynamic player panels,
-# and a right-side "Reserves" column.
+"""
+Layout and drawing. Everything is positioned on a 1600x900 logical canvas; View maps
+that to the real window, so the game can be resized without going blurry.
+Draw functions register clickable areas on the View as they go.
+"""
+import zlib
+from dataclasses import dataclass, field
+from typing import Dict, List, Optional, Set, Tuple
 
 import pygame
-from dataclasses import dataclass, field
-from typing import List, Dict, Tuple
 
-pygame.init()
-pygame.display.set_caption("Splendor Template")
+from splendor import assets as A
+from splendor.assets import BRASS, INK, IVORY
+from splendor.engine import GEM_ORDER, GEM_ORDER_WITH_GOLD, card_cost_lc, player_can_afford, _norm
 
-# ------------------------ Config & Constants ------------------------
+LW, LH = 1600, 900
+MUTED = (164, 186, 174)
+GOOD = (142, 220, 160)
+BAD = (255, 158, 140)
+PANEL = (7, 24, 21, 205)
+PANEL_EDGE = (62, 104, 90, 255)
 
-BASE_W, H = 1280, 780
-PANEL_PLAYERS_W = 360
-RESERVE_W = 420
-W = BASE_W + RESERVE_W
-
-FPS = 60
-SCREEN = pygame.display.set_mode((W, H))
-CLOCK = pygame.time.Clock()
-
-# Colours
-BLACK, WHITE, GREY, DARKGREY, GOLD = (0,0,0), (240,240,240), (200,200,200), (60,60,60), (255,215,0)
-
-TOKEN_COLOURS = ["diamond", "sapphire", "emerald", "ruby", "onyx", "gold"]
-COLOUR_TO_RGB = {
-    "diamond": (220,220,255), "sapphire": (70,110,255), "emerald": (70,180,120),
-    "ruby": (220,60,60), "onyx": (40,40,40), "gold": (240,210,60),
-}
-
-SHOW_CARD_VALUE_PROP = True  # toggle overlay on/off
-
-# Layout
-MARGIN, PANEL_W = 16, PANEL_PLAYERS_W + RESERVE_W
-BOARD_LEFT, BOARD_RIGHT = MARGIN, W - PANEL_W - 2*MARGIN
-BOARD_W = BOARD_RIGHT - BOARD_LEFT
-ROW_H, CARD_W, CARD_H = 160, 110, 150
-NOBLE_W, NOBLE_H = 110, 110
-TOKEN_R, GAP_X, GAP_Y, STATUS_H = 36, 20, 12, 44
-
-# Fonts
-FONT = pygame.font.SysFont("arial", 18)
-FONT_SMALL = pygame.font.SysFont("arial", 14)
-FONT_SMALL_BOLD = pygame.font.SysFont("arial", 14, bold=True)
-FONT_BIG = pygame.font.SysFont("arial", 22, bold=True)
+CARD_W, CARD_H, GAP = 140, 196, 14
+LEFT, NOBLE_Y, CARDS_Y = 24, 20, 158
+NOBLE_W, NOBLE_H = 138, 120
+BANK_X, BANK_D = 806, 84
+TRAY = pygame.Rect(24, 788, 900, 96)
+SIDE_X, SIDE_W = 948, 628
+PLAYER_H, PLAYER_GAP = 207, 12
+MINI_W, MINI_H = 88, 123
 
 
-# ------------------------ Data Models (UI-only shims) ------------------------
+class View:
+    def __init__(self):
+        self.S, self.ox, self.oy = 1.0, 0, 0
+        self.mouse = (-1, -1)
+        self.hits: List[Tuple[pygame.Rect, str, object]] = []
+        self.screen = None
+
+    def attach(self, screen):
+        w, h = screen.get_size()
+        scale = max(0.3, min(w / LW, h / LH))
+        if scale != self.S or self.screen is None:
+            A.clear_cache()
+        self.screen, self.S = screen, scale
+        self.ox, self.oy = int((w - LW * scale) / 2), int((h - LH * scale) / 2)
+
+    # --- coordinates ---
+    def px(self, n):
+        return max(1, int(round(n * self.S)))
+
+    def at(self, x, y):
+        return self.ox + x * self.S, self.oy + y * self.S
+
+    def rect(self, r):
+        return pygame.Rect(*self.at(r[0], r[1]), self.px(r[2]), self.px(r[3]))
+
+    def set_mouse(self, pos):
+        self.mouse = ((pos[0] - self.ox) / self.S, (pos[1] - self.oy) / self.S)
+
+    def over(self, r):
+        return pygame.Rect(r).collidepoint(self.mouse)
+
+    # --- hits ---
+    def hit(self, r, kind, payload=None):
+        self.hits.append((pygame.Rect(r), kind, payload))
+
+    def pick(self):
+        for r, kind, payload in reversed(self.hits):
+            if r.collidepoint(self.mouse):
+                return kind, payload
+        return None, None
+
+    # --- drawing ---
+    def blit(self, img, x, y):
+        self.screen.blit(img, self.at(x, y))
+
+    def blit_c(self, img, cx, cy):
+        self.screen.blit(img, img.get_rect(center=self.at(cx, cy)))
+
+    def box(self, r, fill=PANEL, edge=PANEL_EDGE, radius=12, bw=1.5):
+        self.blit(A.rounded(self.px(r[2]), self.px(r[3]), self.px(radius), fill, edge, max(1, bw * self.S) if edge else 0), r[0], r[1])
+
+    def text(self, s, x, y, size=17, colour=IVORY, align="left", kind="body", bold=False, max_w=None):
+        """Draw a line of text, vertically centred on y. Returns its logical width."""
+        f = A.font(kind, size * self.S, bold)
+        if max_w:
+            while size > 11 and f.size(s)[0] > max_w * self.S:
+                size -= 1
+                f = A.font(kind, size * self.S, bold)
+        img = f.render(s, True, colour)
+        r = img.get_rect()
+        setattr(r, {"left": "midleft", "center": "center", "right": "midright"}[align], self.at(x, y))
+        self.screen.blit(img, r)
+        return r.w / self.S
+
+    def dim(self, alpha=170):
+        s = pygame.Surface(self.screen.get_size(), pygame.SRCALPHA)
+        s.fill((4, 14, 12, alpha))
+        self.screen.blit(s, (0, 0))
+
+    def button(self, r, label, kind, payload=None, enabled=True, primary=False, key="", size=18):
+        hot = enabled and self.over(r)
+        if not enabled:
+            fill, edge, ink = (30, 48, 43, 255), (52, 74, 67, 255), (112, 134, 125)
+        elif primary:
+            fill, edge, ink = ((236, 200, 122, 255) if hot else (*BRASS, 255)), (255, 232, 170, 255), INK
+        else:
+            fill, edge, ink = ((58, 104, 89, 255) if hot else (36, 72, 61, 255)), (104, 150, 132, 255), IVORY
+        self.box(r, fill, edge, 9)
+        cx, cy = r[0] + r[2] / 2, r[1] + r[3] / 2
+        if key:
+            self.text(label, cx, cy - 7, size, ink, "center", bold=primary, max_w=r[2] - 12)
+            self.text(key, cx, cy + 14, 12, ink, "center")
+        else:
+            self.text(label, cx, cy, size, ink, "center", bold=primary, max_w=r[2] - 12)
+        if enabled:
+            self.hit(r, kind, payload)
+
 
 @dataclass
-class Card:
-    tier: int
-    points: int
-    bonus: str
-    cost: Dict[str, int]
-    rect: pygame.Rect = field(default_factory=lambda: pygame.Rect(0,0,CARD_W,CARD_H))
-
-@dataclass
-class Noble:
-    points: int
-    requirement: Dict[str, int]
-    rect: pygame.Rect = field(default_factory=lambda: pygame.Rect(0,0,NOBLE_W,NOBLE_H))
-
-@dataclass
-class Player:
-    name: str
-    tokens: Dict[str, int]
-    bonuses: Dict[str, int]
-    points: int = 0
-    reserved: List[Card] = field(default_factory=list)
-
-@dataclass
-class TokenBank:
-    counts: Dict[str, int]
+class Scene:
+    """Everything the board needs to know beyond the game state itself."""
+    names: List[str]
+    last: Dict[int, str] = field(default_factory=dict)      # latest action per player
+    log: List[Tuple[int, str]] = field(default_factory=list)
+    interactive: bool = False                               # a human may act now
+    selected: Optional[Tuple] = None                        # (row, col) or ("R", idx)
+    picks: List[str] = field(default_factory=list)          # gems being taken
+    hidden: Set[Tuple] = field(default_factory=set)         # slots waiting for a dealt card
+    show_value: bool = False
 
 
-# ------------------------ Small Drawing Helpers ------------------------
+# ------------------------ Geometry ------------------------
 
-def _draw_circle_with_text(surface, colour, pos, radius, text, text_colour, font=FONT_SMALL_BOLD):
-    pygame.draw.circle(surface, colour, pos, radius)
-    pygame.draw.circle(surface, DARKGREY, pos, radius, 2)
-    txt = font.render(str(text), True, text_colour)
-    surface.blit(txt, txt.get_rect(center=pos))
+def slot_rect(row, col):
+    """Row 0 is level 3, as in the engine. Column -1 is the deck."""
+    return pygame.Rect(LEFT + (col + 1) * (CARD_W + GAP), CARDS_Y + row * (CARD_H + GAP), CARD_W, CARD_H)
 
 
-def _draw_square_with_text(surface, colour, rect, text, text_colour):
-    pygame.draw.rect(surface, colour, rect, border_radius=4)
-    pygame.draw.rect(surface, DARKGREY, rect, 2, border_radius=4)
-    txt = FONT_SMALL_BOLD.render(str(text), True, text_colour)
-    surface.blit(txt, txt.get_rect(center=rect.center))
+def bank_centre(gem):
+    return BANK_X + BANK_D / 2, CARDS_Y + 46 + GEM_ORDER_WITH_GOLD.index(gem) * 104.5
 
 
-def _draw_cost_pip(surface, x, y, colour, value):
-    dot = pygame.Surface((16, 16), pygame.SRCALPHA)
-    pygame.draw.circle(dot, COLOUR_TO_RGB.get(colour, GREY), (8,8), 8)
-    surface.blit(dot, (x, y))
-    txt = FONT_SMALL.render(str(value), True, BLACK)
-    surface.blit(txt, (x+20, y))
+def player_rect(i):
+    return pygame.Rect(SIDE_X, 20 + i * (PLAYER_H + PLAYER_GAP), SIDE_W, PLAYER_H)
 
-def _compute_value_prop(card) -> float | None:
-    """Return cost per victory point (lower is better). None if VP==0 or undefined."""
-    try:
-        # Prefer model's own method if present
-        if hasattr(card, "getCostPerPoint"):
-            val = card.getCostPerPoint()
-            return None if val == float("inf") else float(val)
-        # Fallback: compute from cost dict-like
-        total_cost = sum(int(v) for _, v in card.cost.items())
-        vicPoints = int(getattr(card, "victoryPoints", 0))
-        if vicPoints <= 0:
-            return None
-        return total_cost / vicPoints
-    except Exception:
-        return None
-    
-def _draw_card_value_prop(surface, card):
-    """Subtle 'cost per VP' label in top-right under the header strip."""
-    if not SHOW_CARD_VALUE_PROP:
+
+def reserve_rect(player, i):
+    r = player_rect(player)
+    return pygame.Rect(r.right - 14 - (3 - i) * MINI_W - (2 - i) * 8, r.y + 70, MINI_W, MINI_H)
+
+
+def wallet_centre(player, gem):
+    r = player_rect(player)
+    return r.x + 42 + GEM_ORDER_WITH_GOLD.index(gem) * 51, r.y + 148
+
+
+def noble_rects(n):
+    x0 = LEFT + CARD_W + GAP
+    x0 += (5 - n) * (NOBLE_W + GAP) / 2
+    return [pygame.Rect(x0 + i * (NOBLE_W + GAP), NOBLE_Y, NOBLE_W, NOBLE_H) for i in range(n)]
+
+
+# ------------------------ Pieces ------------------------
+
+def noble_reqs(noble):
+    return tuple((g, getattr(noble, g)) for g in GEM_ORDER if getattr(noble, g) > 0)
+
+
+def card_image(v, card, w=CARD_W, h=CARD_H):
+    seed = zlib.crc32(str(card.id).encode())
+    return A.card_face(v.px(w), v.px(h), card.rank, _norm(card.gemType), card.victoryPoints,
+                       tuple(card_cost_lc(card).items()), seed)
+
+
+def draw_card(v, card, r, glow=None, lift=False, value=False):
+    y = r.y - (5 if lift else 0)
+    k = r.w / CARD_W
+    pad = 13 * k
+    if glow:
+        v.blit(A.glow(v.px(r.w), v.px(r.h), v.px(pad), v.px(12 * k), glow), r.x - pad, y - pad)
+    else:
+        v.blit(A.shadow(v.px(r.w), v.px(r.h), v.px(pad), v.px(12 * k)), r.x - pad, y - pad + 4)
+    v.blit(card_image(v, card, r.w, r.h), r.x, y)
+    if value and card.victoryPoints:
+        tag = (r.right - 62 * k, y + 46 * k, 56 * k, 20 * k)
+        v.box(tag, (14, 13, 18, 190), None, 6)
+        v.text(f"{card.getCostPerPoint():.2f}/pt", tag[0] + tag[2] / 2, tag[1] + tag[3] / 2, 12 * k, IVORY, "center")
+
+
+def draw_token(v, gem, cx, cy, d, count=None, dim=False):
+    img = A.token(gem, v.px(d), count is None)
+    if dim:
+        img = img.copy()
+        img.set_alpha(70)
+    v.blit_c(img, cx, cy)
+    if count is not None:
+        ink = INK if gem in ("diamond", "gold") else IVORY
+        v.text(str(count), cx, cy - 1, d * .5, MUTED if dim else ink, "center", bold=True)
+
+
+def draw_nobles(v, state, scene):
+    shown = state.nobles[:len(state.players) + 1]
+    for noble, r in zip(shown, noble_rects(len(shown))):
+        v.blit(A.shadow(v.px(r.w), v.px(r.h), v.px(13), v.px(12)), r.x - 13, r.y - 9)
+        reqs = noble_reqs(noble)
+        img = A.noble_face(v.px(r.w), v.px(r.h), noble.victoryPoints, reqs, zlib.crc32(f"{reqs}188".encode()))
+        owner = noble.playerVisited
+        if owner != -1:
+            img = img.copy()
+            img.set_alpha(120)
+        v.blit(img, r.x, r.y)
+        if owner != -1:
+            v.box((r.x + 6, r.centery - 14, r.w - 12, 28), (*BRASS, 245), None, 7)
+            v.text(scene.names[owner], r.centerx, r.centery, 15, INK, "center", bold=True, max_w=r.w - 20)
+        elif scene.interactive and v.over(r):
+            bonuses = state.players[state.active_idx].bonuses
+            missing = [f"{n - bonuses.get(g, 0)} {g}" for g, n in reqs if n > bonuses.get(g, 0)]
+            draw_tip(v, r.centerx, r.bottom + 20, "You still need cards: " + ", ".join(missing) if missing else "Ready to visit you")
+
+
+def draw_tip(v, cx, cy, s):
+    w = A.font("body", 15 * v.S).size(s)[0] / v.S + 24
+    cx = max(w / 2 + 8, min(LW - w / 2 - 8, cx))
+    v.tips = getattr(v, "tips", [])
+    v.tips.append((cx, cy, w, s))
+
+
+def draw_market(v, state, scene):
+    me = state.players[state.active_idx]
+    rows = [(state.table_t3, state.deck_t3, 3), (state.table_t2, state.deck_t2, 2), (state.table_t1, state.deck_t1, 1)]
+    for row, (table, deck, tier) in enumerate(rows):
+        d = slot_rect(row, -1)
+        if deck:
+            for off in (6, 3):
+                v.box((d.x + off, d.y + off, d.w, d.h), (222, 212, 188, 255), (90, 80, 66, 255), 10, 1)
+            v.blit(A.card_back(v.px(d.w), v.px(d.h), tier), d.x, d.y)
+            v.text(str(len(deck)), d.centerx, d.centery - 6, 34, IVORY, "center", "display", True)
+            v.text("left", d.centerx, d.centery + 19, 13, IVORY, "center")
+        else:
+            v.box(d, (0, 0, 0, 50), PANEL_EDGE, 10)
+        for col in range(4):
+            r = slot_rect(row, col)
+            if col >= len(table):
+                v.box(r, (0, 0, 0, 40), PANEL_EDGE, 10)
+                continue
+            if (row, col) in scene.hidden:
+                continue
+            card = table[col]
+            chosen = scene.selected == (row, col)
+            glow = (255, 250, 230) if chosen else BRASS if scene.interactive and player_can_afford(me, card) else None
+            draw_card(v, card, r, glow, scene.interactive and (chosen or v.over(r)), scene.show_value)
+            if scene.interactive:
+                v.hit(r, "card", (row, col))
+
+
+def draw_bank(v, state, scene):
+    for gem in GEM_ORDER_WITH_GOLD:
+        cx, cy = bank_centre(gem)
+        n = state.bank.get(gem, 0) - scene.picks.count(gem)
+        r = pygame.Rect(cx - BANK_D / 2, cy - BANK_D / 2, BANK_D + 36, BANK_D)
+        hot = scene.interactive and n > 0 and v.over(r)
+        for i in range(min(3, n) - 1, 0, -1):
+            draw_token(v, gem, cx + 2 * i, cy + 4 * i, BANK_D)
+        draw_token(v, gem, cx, cy - (4 if hot else 0), BANK_D, dim=n <= 0)
+        v.text(str(n), cx + BANK_D / 2 + 22, cy, 28, IVORY if n else MUTED, "center", "display", True)
+        if scene.interactive:
+            v.hit(r, "bank", gem)
+            if hot and gem != "gold":
+                draw_tip(v, cx, cy - 58, gem.capitalize())
+            elif gem == "gold" and v.over(r):
+                draw_tip(v, cx, cy - 58, "Gold is a wildcard. Reserve a card to get one.")
+
+
+def draw_player(v, state, scene, i):
+    p, r = state.players[i], player_rect(i)
+    active = i == state.active_idx and not state.game_over
+    if active:
+        v.blit(A.glow(v.px(r.w), v.px(r.h), v.px(10), v.px(14), BRASS), r.x - 10, r.y - 10)
+    v.box(r, (14, 44, 38, 255) if active else PANEL, (*BRASS, 255) if active else PANEL_EDGE, 14, 2 if active else 1.5)
+
+    w = v.text(scene.names[i], r.x + 18, r.y + 24, 21, IVORY, bold=True, max_w=190)
+    if i == state.start_idx:
+        v.text("starts", r.x + 28 + w, r.y + 26, 13, MUTED)
+    v.text(scene.last.get(i, ""), r.x + 18, r.y + 50, 14, MUTED, max_w=460)
+    v.text(str(p.points), r.right - 76, r.y + 32, 40, BRASS, "right", "display", True)
+    v.text("/ 15 pts", r.right - 68, r.y + 38, 15, MUTED)
+
+    for gem in GEM_ORDER_WITH_GOLD:
+        cx, cy = wallet_centre(i, gem)
+        if gem != "gold":
+            n = p.bonuses.get(gem, 0)
+            dark, body, _ = A.GEM_TONES[gem]
+            fill = (*(A.mix(dark, body, .7) if n else (22, 46, 41)), 255)
+            v.box((cx - 21, cy - 66, 42, 40), fill, (*IVORY, 255) if n else PANEL_EDGE, 7)
+            ink = (INK if gem == "diamond" else IVORY) if n else (92, 118, 108)
+            v.text(str(n), cx + 9, cy - 46, 20, ink, "center", bold=True)
+            img = A.gem(gem, v.px(17))
+            v.blit_c(img, cx - 9, cy - 46)
+        n = p.tokens.get(gem, 0)
+        draw_token(v, gem, cx, cy, 42, n, dim=not n)
+    total, bought = sum(p.tokens.values()), sum(p.bonuses.values())
+    v.text(f"{total} / 10 tokens", r.x + 18, r.bottom - 19, 14, BAD if total >= 10 else MUTED)
+    v.text(f"{bought} card{'' if bought == 1 else 's'} bought", r.x + 306, r.bottom - 19, 14, MUTED, "right")
+
+    for j in range(3):
+        rr = reserve_rect(i, j)
+        if j >= len(p.reserved) or ("R", i, j) in scene.hidden:
+            v.box(rr, (0, 0, 0, 40), (44, 78, 68, 255), 7)
+            if j >= len(p.reserved):
+                v.text("reserve", rr.centerx, rr.centery, 12, (92, 118, 108), "center")
+            continue
+        card = p.reserved[j]
+        mine = scene.interactive and active
+        chosen = mine and scene.selected == ("R", j)
+        glow = (255, 250, 230) if chosen else BRASS if mine and player_can_afford(p, card) else None
+        draw_card(v, card, rr, glow, mine and (chosen or v.over(rr)))
+        if mine:
+            v.hit(rr, "card", ("R", j))
+        if v.over(rr):
+            v.preview = (card, rr)
+
+
+def draw_log(v, state, scene):
+    top = player_rect(len(state.players)).y
+    if len(state.players) >= 4:
         return
-    val = _compute_value_prop(card)
-    if val is None:
-        return
-    label = FONT_SMALL.render(f"{val:.2f} c/VP", True, DARKGREY)
-    # place just below the header, aligned to the right edge
-    r = label.get_rect(topright=(card.rect.right - 6, card.rect.y + 30))
-    surface.blit(label, r)
+    r = pygame.Rect(SIDE_X, top, SIDE_W, 884 - top)
+    v.box(r)
+    v.text("Game log", r.x + 18, r.y + 24, 17, IVORY, bold=True)
+    y = r.y + 54
+    for who, line in scene.log[::-1][:(r.h - 60) // 25]:
+        v.text(f"{scene.names[who]}: {line}", r.x + 18, y, 15, IVORY if y < r.y + 60 else MUTED, max_w=r.w - 36)
+        y += 25
 
 
-# ------------------------ Rendering ------------------------
-
-def draw_token_chip(surface, centre: Tuple[int,int], colour: str, label: str):
-    _draw_circle_with_text(
-        surface,
-        COLOUR_TO_RGB[colour],
-        centre,
-        TOKEN_R,
-        label,
-        BLACK if colour != "onyx" else WHITE,
-        font=FONT_BIG 
-    )
-
-def draw_card(surface, card):
-    pygame.draw.rect(surface, WHITE, card.rect, border_radius=8)
-    pygame.draw.rect(surface, DARKGREY, card.rect, 2, border_radius=8)
-
-    bonus = card.gemType.lower()
-    points = card.victoryPoints
-    cost = {k.lower(): v for k, v in card.cost.items() if v > 0}
-
-    # Header
-    header = pygame.Rect(card.rect.x, card.rect.y, card.rect.w, 28)
-    pygame.draw.rect(surface, COLOUR_TO_RGB.get(bonus, GREY), header, border_radius=8)
-
-    if points:
-        surface.blit(FONT_BIG.render(str(points), True, GOLD), (card.rect.x+8, card.rect.y))
-
-    tier_val = card.rank or "?"
-    tier_colour = WHITE if bonus == "onyx" else BLACK
-    surface.blit(FONT_SMALL.render(f"T{tier_val}", True, tier_colour),
-                 (card.rect.right-28, card.rect.y+6))
-
-    # Value proposition
-    _draw_card_value_prop(surface, card)
-
-    # Costs
-    y = card.rect.y + 126
-    for c, v in sorted(cost.items()):
-        _draw_cost_pip(surface, card.rect.x+10, y+2, c, v)
-        y -= 20
+def draw_board(v, state, scene):
+    """Table, bank and players. Call draw_overlays() after the tray and any moving pieces."""
+    v.hits.clear()
+    v.tips, v.preview = [], None
+    v.screen.blit(A.felt(*v.screen.get_size()), (0, 0))
+    v.text("Splendor", LEFT + CARD_W / 2, 50, 33, BRASS, "center", "display", True, max_w=CARD_W)
+    draw_nobles(v, state, scene)
+    draw_market(v, state, scene)
+    draw_bank(v, state, scene)
+    for i in range(len(state.players)):
+        draw_player(v, state, scene, i)
+    draw_log(v, state, scene)
 
 
-def draw_noble(surface, noble):
-    pygame.draw.rect(surface, (245,235,210), noble.rect, border_radius=8)
-    pygame.draw.rect(surface, DARKGREY, noble.rect, 2, border_radius=8)
-
-    # Points + requirements
-    pts_val = noble.victoryPoints
-    reqs = {
-        "emerald": noble.emerald,
-        "diamond": noble.diamond,
-        "sapphire": noble.sapphire,
-        "onyx": noble.onyx,
-        "ruby": noble.ruby,
-    }
-    reqs = {k: v for k, v in reqs.items() if v > 0}
-
-    surface.blit(FONT_SMALL.render("Noble", True, BLACK), (noble.rect.x+68, noble.rect.y+8))
-    surface.blit(FONT_BIG.render(str(pts_val), True, BLACK), (noble.rect.x+8, noble.rect.y+8))
-
-    y = noble.rect.y + 90
-    for c, v in sorted(reqs.items()):
-        _draw_cost_pip(surface, noble.rect.x+10, y, c, v)
-        y -= 18
-
-    # --- Ownership badge (red circle with player number) ---
-    owner = getattr(noble, "playerVisited", -1)
-    if owner != -1:
-        badge_r = 14
-        cx = noble.rect.right - badge_r - 6
-        cy = noble.rect.y + badge_r + 6
-        pygame.draw.circle(surface, (200, 40, 40), (cx, cy), badge_r)       # red fill
-        pygame.draw.circle(surface, WHITE, (cx, cy), badge_r, 2)             # white ring
-        num = str(owner + 1)  # convert 0-based index -> player number
-        txt = FONT_SMALL_BOLD.render(num, True, WHITE)
-        surface.blit(txt, txt.get_rect(center=(cx, cy)))
-
-
-def draw_deck_pile(surface, rect: pygame.Rect, tier: int, remaining: int):
-    pygame.draw.rect(surface, (210,200,170), rect, border_radius=8)
-    pygame.draw.rect(surface, DARKGREY, rect, 2, border_radius=8)
-    surface.blit(FONT_SMALL.render(f"T{tier}", True, BLACK), (rect.x+8, rect.y+6))
-    txt = FONT_BIG.render(str(remaining), True, BLACK)
-    surface.blit(txt, txt.get_rect(center=(rect.centerx, rect.centery+8)))
-
-
-def draw_player_panel(surface, players: List[Player], active_idx: int, x0: int, y0: int):
-    pygame.draw.rect(surface, (250,250,255), pygame.Rect(x0,0,PANEL_W,H))
-    surface.blit(FONT_BIG.render("Players", True, BLACK), (x0+12, y0))
-    surface.blit(FONT_BIG.render("Reserves", True, BLACK), (x0+PANEL_PLAYERS_W+12, y0))
-
-    block_h, pad = 150, 16
-    for idx, p in enumerate(players[:4]):
-        block = pygame.Rect(x0+12, y0+30+idx*(block_h+pad), PANEL_PLAYERS_W-24, block_h)
-        pygame.draw.rect(surface, WHITE, block, border_radius=8)
-        pygame.draw.rect(surface, GOLD if idx==active_idx else DARKGREY, block, 2, border_radius=8)
-
-        prefix = "> " if idx==active_idx else ""
-        pts = int(getattr(p, "points", 0))  # total VP from all their cards
-        surface.blit(FONT.render(f"{prefix}{p.name}", True, BLACK), (block.x+12, block.y+8))
-        pts_text = FONT_BIG.render(f"Pts: {pts}", True, GOLD)
-        pts_rect = pts_text.get_rect(topright=(block.right - 12, block.y + 8))
-        surface.blit(pts_text, pts_rect)
-
-        step = max(40, (block.w-24)//len(TOKEN_COLOURS))
-        start_x = block.x+12+step//2
-        cy_tokens, cy_bonus = block.y+52, block.y+84
-
-        for i,c in enumerate(TOKEN_COLOURS):
-            cx = start_x+i*step
-            _draw_circle_with_text(surface, COLOUR_TO_RGB[c], (cx,cy_tokens), 13,
-                                   p.tokens.get(c,0), WHITE if c=="onyx" else BLACK)
-        for i,c in enumerate([k for k in TOKEN_COLOURS if k!="gold"]):
-            cx = start_x+i*step
-            rect = pygame.Rect(cx-10, cy_bonus-10, 20, 20)
-            _draw_square_with_text(surface, COLOUR_TO_RGB[c], rect,
-                                   p.bonuses.get(c,0), WHITE if c=="onyx" else BLACK)
-
-        total = sum(p.tokens.values())
-        surface.blit(FONT_SMALL.render(f"Total coins: {total}", True, BLACK),
-                     (block.centerx-40, cy_bonus+34))
-
-        row_y, start_rx = block.y+(block_h-CARD_H)//2+2, x0+PANEL_PLAYERS_W+12
-        for j,c in enumerate(p.reserved[:3]):
-            c.rect = pygame.Rect(start_rx+j*(CARD_W+GAP_X), row_y, CARD_W, CARD_H)
-            draw_card(surface, c)
-
-
-def draw_bank_on_board(surface, chip_centres, bank):
-    counts = bank.counts if hasattr(bank, "counts") else bank
-    for colour, centre in chip_centres:
-        draw_token_chip(surface, centre, colour, str(counts.get(colour,0)))
-
-
-# ------------------------ Layout ------------------------
-
-def layout_board(t1: List[Card], t2: List[Card], t3: List[Card],
-                 nobles: List[Noble], numPlayers: int) -> Dict[str, object]:
-    nobles_show = min(numPlayers+1, len(nobles))
-    row_w = nobles_show*NOBLE_W+(nobles_show-1)*GAP_X
-    x0 = BOARD_LEFT+(BOARD_W-row_w)//2
-    noble_rects = [pygame.Rect(x0+i*(NOBLE_W+GAP_X), MARGIN, NOBLE_W, NOBLE_H) for i in range(nobles_show)]
-    for nb,r in zip(nobles[:nobles_show], noble_rects): nb.rect=r
-
-    row_top_y, max_visible = MARGIN+NOBLE_H+20, 4
-    rows=[]
-    for row_idx, tableau in enumerate([t3,t2,t1]):
-        y = row_top_y+row_idx*(ROW_H+GAP_Y)
-        group_w = CARD_W+GAP_X+(max_visible*CARD_W+(max_visible-1)*GAP_X)
-        left_x = BOARD_LEFT+(BOARD_W-group_w)//2
-        deck_rect=pygame.Rect(left_x,y,CARD_W,CARD_H)
-
-        visible=min(max_visible,len(tableau))
-        rects=[pygame.Rect(left_x+CARD_W+GAP_X+i*(CARD_W+GAP_X),y,CARD_W,CARD_H) for i in range(visible)]
-        for c,r in zip(tableau[:visible],rects): c.rect=r
-        rows.append((deck_rect,rects))
-
-    (deck3_rect,r3),(deck2_rect,r2),(deck1_rect,r1)=rows
-
-    step=TOKEN_R*2+28
-    row_visual_w=(len(TOKEN_COLOURS)-1)*step+2*TOKEN_R
-    left_edge=BOARD_LEFT+(BOARD_W-row_visual_w)//2
-    first_cx=left_edge+TOKEN_R
-
-    tier1_bottom=row_top_y+2*(ROW_H+GAP_Y)+CARD_H
-    bank_y=min(H-STATUS_H-8-TOKEN_R, tier1_bottom+28+TOKEN_R)
-    chip_centres=[(c,(first_cx+i*step,bank_y)) for i,c in enumerate(TOKEN_COLOURS)]
-
-    return {"nobles":noble_rects,"t3":r3,"t2":r2,"t1":r1,
-            "deck3":deck3_rect,"deck2":deck2_rect,"deck1":deck1_rect,
-            "bank_chips":chip_centres}
+def draw_overlays(v):
+    if v.preview:
+        card, r = v.preview
+        big = pygame.Rect(r.x - CARD_W - 22, max(10, min(LH - CARD_H - 10, r.centery - CARD_H / 2)), CARD_W, CARD_H)
+        draw_card(v, card, big, value=True)
+    for cx, cy, w, s in v.tips:
+        v.box((cx - w / 2, cy - 15, w, 30), (10, 18, 17, 240), (*BRASS, 255), 7, 1)
+        v.text(s, cx, cy, 15, IVORY, "center")

@@ -1,107 +1,70 @@
 # Splendor
 
-A playable implementation of the board game **Splendor** in Python, with a Pygame UI and a **Deep Q-Network (DQN)** agent that learns to play against random or checkpoint opponents.
+The board game **Splendor** in Python: a full Pygame interface, and AI opponents that taught themselves to play.
 
-![Splendor board](screenshot.png)
+![A four-player game](docs/screenshot.png)
 
-*Screenshot of the game board during play. Run `python main.py` to try it yourself.*
+- **Play** with 2–4 seats, each a person or an Easy, Medium or Hard AI.
+- **Learned opponents** trained by self-play on a GPU. The [training report](docs/training/README.md) covers how, with graphs.
+- **Artwork drawn in code**, so it is sharp at any window size and there are no image files.
 
----
+## Play
 
-## Overview
-
-This project includes:
-
-- **Full game engine** — Splendor rules: buying cards, taking tokens, reserving cards, noble visits, win condition (15+ points).
-- **Interactive Pygame UI** — Play locally with keyboard input; view the board, gem bank, nobles, and player panels.
-- **Reinforcement learning agent** — A DQN (PyTorch) trained with experience replay and epsilon-greedy exploration. The “hero” agent can be trained vs random opponents or vs a fixed checkpoint policy.
-
-Useful for a portfolio: it combines game logic, a custom UI, and deep reinforcement learning in one codebase.
-
----
-
-## Tech stack
-
-- **Python 3**
-- **Pygame** — 2D UI and input
-- **PyTorch** — DQN model and training
-- **NumPy** — State encoding and replay buffers
-
----
-
-## Setup
-
-1. **Clone the repo** (or download and extract).
-
-2. **Create a virtual environment** (recommended):
-   ```bash
-   python -m venv venv
-   source venv/bin/activate   # Windows: venv\Scripts\activate
-   ```
-
-3. **Install dependencies**:
-   ```bash
-   pip install -r requirements.txt
-   ```
-
----
-
-## How to run
-
-### Play the game (UI)
+Run `dist/Splendor.exe` if you have built it (see below), or from source:
 
 ```bash
+pip install -r requirements.txt
 python main.py
 ```
 
-Starts a 4-player game. Type moves in the format your parser expects (e.g. `T(DSE)`, `R(0,3)`, `B(2,1)`), press Enter to apply. The status line shows the last result.
+- **Take gems:** click tokens in the bank, then **Take**.
+- **Buy or reserve:** click a card, then **Buy** or **Reserve**. Cards you can afford glow.
+- **Over 10 tokens:** you choose which ones to return.
 
-### Train the DQN
+| Key | Action |
+|-----|--------|
+| `1`–`5` | Pick gems, top to bottom |
+| `Enter` / `Esc` | Confirm / cancel |
+| `B` / `R` | Buy / reserve the selected card |
+| `P`, or `Esc` with nothing selected | Pause menu: resume, restart, main menu, quit |
+| `U` | Undo to your last turn |
+| `V` | Show gem cost per point on cards |
+| `H` | Rules and keys |
+| `/` | Type a move, e.g. `T(DSE)`, `R(0,3)`, `B(2,1)` |
+| `F11` | Full screen |
 
-Train the hero agent vs **random** opponents (saves checkpoints as `hero_vs_random_*` or similar):
-
-```bash
-python -m legacy_dqn.deepqmodel --episodes 10000
-```
-
-Train vs a **checkpoint** opponent (saves as `hero_vs_checkpoint_*`):
-
-```bash
-python -m legacy_dqn.deepqmodel --opponent legacy_dqn/checkpoints/hero_bestwr.pt --episodes 5000
-```
-
-Options: `--start <path>` to load an initial hero policy, `--episodes N` for number of games.
-
-### Replay a saved game
-
-If you have a `.replay` file (e.g. from `legacy_dqn/inspect_games.py`):
+## Build the .exe
 
 ```bash
-python main.py path/to/game.replay
+pip install pygame numpy pyinstaller
+python build_exe.py
 ```
 
-Use **Left/Right** to step through moves, **R** to restart, **Q** or **Esc** to quit.
+Use an environment without PyTorch, or the file will be far larger than it needs to be.
+
+## Train the AI
+
+```bash
+pip install -r requirements-train.txt      # install a CUDA build of PyTorch first to use a GPU
+python -m rl.train --run mine --minutes 60 --games 2048 --hidden 1024 512 256 --batch 8192 --replay 800000
+python -m rl.analyse mine                  # strength, habits and strategy of its snapshots
+```
+
+Runs are saved in `rl/runs/`. To play against a result, copy a snapshot over `models/easy.npz`, `medium.npz` or `hard.npz`.
+
+## Layout
+
+| Path | Contents |
+|------|----------|
+| `main.py` | Starts the game, or replays a `.replay` file |
+| `splendor/` | The game: rules (`engine.py`), interface (`app.py`, `ui_components.py`, `assets.py`), AI players (`bots.py`) |
+| `rl/` | Training: fast simulator (`core.py`), trainer (`train.py`), and the tests behind the report |
+| `models/` | The three AI levels |
+| `data/` | Cards, nobles and the move list |
+| `docs/` | Training report and screenshot |
+| `tests/` | `python -m unittest`, plus a rules fuzzer: `python -m tests.fuzz_engine` |
+| `legacy_dqn/` | The project's first AI, a two-player DQN, with its checkpoints and replay recorder |
 
 ---
 
-## Project structure
-
-| Path | Description |
-|------|-------------|
-| `main.py` | Entry point: load game, run UI |
-| `splendor/app.py` | Pygame UI loop, drawing, replay viewer |
-| `splendor/ui_components.py` | Card/noble/bank/player drawing and layout |
-| `splendor/engine.py` | Game rules and move application |
-| `splendor/game_state.py` | `GameState` and `Player` dataclasses |
-| `splendor/loader.py` | Load cards, nobles, initial state, valid moves |
-| `splendor/move_parser.py` | Parse move strings into engine format |
-| `legacy_dqn/deepqmodel.py` | DQN model, replay buffer, training loop |
-| `splendor/card.py`, `splendor/noble.py` | Card and noble types |
-| `data/` | Card and noble data (CSV) |
-| `legacy_dqn/checkpoints/` | Saved PyTorch checkpoints (optional, can be gitignored) |
-
----
-
-## License
-
-This is a personal/portfolio project. The game Splendor is a trademark of its respective owners; this code is for learning and demonstration only.
+A personal project. Splendor is a trademark of its respective owners; this code is for learning and demonstration only.
