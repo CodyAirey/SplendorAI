@@ -1,3 +1,4 @@
 __pycache__/
 .vscode/
 legacy_dqn/checkpoints/*_ep*.pt
+rl/runs/
