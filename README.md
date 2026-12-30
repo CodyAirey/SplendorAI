@@ -61,23 +61,23 @@ Starts a 4-player game. Type moves in the format your parser expects (e.g. `T(DS
 Train the hero agent vs **random** opponents (saves checkpoints as `hero_vs_random_*` or similar):
 
 ```bash
-python deepqmodel.py --episodes 10000
+python -m legacy_dqn.deepqmodel --episodes 10000
 ```
 
 Train vs a **checkpoint** opponent (saves as `hero_vs_checkpoint_*`):
 
 ```bash
-python deepqmodel.py --opponent checkpoints/hero_bestwr.pt --episodes 5000
+python -m legacy_dqn.deepqmodel --opponent legacy_dqn/checkpoints/hero_bestwr.pt --episodes 5000
 ```
 
 Options: `--start <path>` to load an initial hero policy, `--episodes N` for number of games.
 
 ### Replay a saved game
 
-If you have a `.replay` file (e.g. from `inspect_games.py`):
+If you have a `.replay` file (e.g. from `legacy_dqn/inspect_games.py`):
 
 ```bash
-python initalize_ui.py path/to/game.replay
+python main.py path/to/game.replay
 ```
 
 Use **Left/Right** to step through moves, **R** to restart, **Q** or **Esc** to quit.
@@ -89,16 +89,16 @@ Use **Left/Right** to step through moves, **R** to restart, **Q** or **Esc** to 
 | Path | Description |
 |------|-------------|
 | `main.py` | Entry point: load game, run UI |
-| `initalize_ui.py` | Pygame UI loop, drawing, replay viewer |
-| `ui_components.py` | Card/noble/bank/player drawing and layout |
-| `engine.py` | Game rules and move application |
-| `game_state.py` | `GameState` and `Player` dataclasses |
-| `loader.py` | Load cards, nobles, initial state, valid moves |
-| `move_parser.py` | Parse move strings into engine format |
-| `deepqmodel.py` | DQN model, replay buffer, training loop |
-| `card.py`, `noble.py` | Card and noble types |
+| `splendor/app.py` | Pygame UI loop, drawing, replay viewer |
+| `splendor/ui_components.py` | Card/noble/bank/player drawing and layout |
+| `splendor/engine.py` | Game rules and move application |
+| `splendor/game_state.py` | `GameState` and `Player` dataclasses |
+| `splendor/loader.py` | Load cards, nobles, initial state, valid moves |
+| `splendor/move_parser.py` | Parse move strings into engine format |
+| `legacy_dqn/deepqmodel.py` | DQN model, replay buffer, training loop |
+| `splendor/card.py`, `splendor/noble.py` | Card and noble types |
 | `data/` | Card and noble data (CSV) |
-| `checkpoints/` | Saved PyTorch checkpoints (optional, can be gitignored) |
+| `legacy_dqn/checkpoints/` | Saved PyTorch checkpoints (optional, can be gitignored) |
 
 ---
 

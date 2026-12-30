@@ -2,7 +2,7 @@
 Splendor DQN: train a policy to play Splendor (hero vs random opponents).
 
 Usage:
-    python deepqmodel.py [--episodes N]
+    python -m legacy_dqn.deepqmodel [--episodes N]
 """
 
 import argparse
@@ -18,11 +18,11 @@ import torch
 import torch.nn as nn
 import torch.optim as optim
 
-from engine import apply_move, check_all_available_moves
-from game_state import GameState, Player
-from loader import load_initial_state, load_valid_str_moves
-from move_parser import parse_move
-from noble import Noble
+from splendor.engine import apply_move, check_all_available_moves
+from splendor.game_state import GameState, Player
+from splendor.loader import load_initial_state, load_valid_str_moves
+from splendor.move_parser import parse_move
+from splendor.noble import Noble
 
 # -----------------------------------------------------------------------------
 # Replay transition (state, action, next_state, reward, done)
@@ -75,7 +75,7 @@ class TrainConfig:
     # Logging / checkpoints (save names use hero_vs_random_* or hero_vs_checkpoint_* from CLI)
     log_every_episodes: int = 1000
     checkpoint_every_episodes: int = 1000
-    checkpoint_dir: str = "checkpoints"
+    checkpoint_dir: str = os.path.join(os.path.dirname(os.path.abspath(__file__)), "checkpoints")
 
 
 # -----------------------------------------------------------------------------

@@ -1,12 +1,13 @@
 # loader.py
 import csv
-from card import Card, CardCost
-from noble import Noble
-from game_state import GameState, Player
+from splendor.card import Card, CardCost
+from splendor.noble import Noble
+from splendor.game_state import GameState, Player
 import json
 import random
 from typing import List, Dict
 import os
+from splendor.paths import DATA
 
 def load_cards(path, rank):
     """Load cards from a rankN CSV and tag with rank."""
@@ -55,7 +56,7 @@ def _deal_tableau(deck, n=4):
         table.append(deck.pop(0))   # removes from deck, becomes face-up
     return table
 
-def load_valid_str_moves(datapath = "data/possible_moves.txt") -> List[str]:
+def load_valid_str_moves(datapath = os.path.join(DATA, "possible_moves.txt")) -> List[str]:
     if not os.path.exists(datapath):
         print(f"Missing {datapath}")
         return
@@ -67,12 +68,15 @@ def load_valid_str_moves(datapath = "data/possible_moves.txt") -> List[str]:
     return valid_moves
 
 def load_initial_state(playerCount: int) -> GameState:
-    deck_t1 = load_cards("data/rank1_cards.csv", rank=1)
-    deck_t2 = load_cards("data/rank2_cards.csv", rank=2)
-    deck_t3 = load_cards("data/rank3_cards.csv", rank=3)
-    nobles = load_nobles("data/nobles.csv")
+    deck_t1 = load_cards(os.path.join(DATA, "rank1_cards.csv"), rank=1)
+    deck_t2 = load_cards(os.path.join(DATA, "rank2_cards.csv"), rank=2)
+    deck_t3 = load_cards(os.path.join(DATA, "rank3_cards.csv"), rank=3)
+    nobles = load_nobles(os.path.join(DATA, "nobles.csv"))
 
     random.shuffle(deck_t1); random.shuffle(deck_t2); random.shuffle(deck_t3); random.shuffle(nobles)
+
+    # Only players+1 nobles are in play; the rest go back in the box.
+    nobles = nobles[:playerCount + 1]
 
     table_t1 = _deal_tableau(deck_t1, n=4)
     table_t2 = _deal_tableau(deck_t2, n=4)

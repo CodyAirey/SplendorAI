@@ -2,10 +2,10 @@
 import copy
 import pickle
 import pygame
-from game_state import GameState
-from move_parser import parse_move
-from engine import apply_move
-from ui_components import (
+from splendor.game_state import GameState
+from splendor.move_parser import parse_move
+from splendor.engine import apply_move
+from splendor.ui_components import (
     draw_card, draw_noble, draw_deck_pile,
     draw_bank_on_board, draw_player_panel,
     layout_board, TOKEN_R, MARGIN, H, FONT, WHITE, STATUS_H,
@@ -209,5 +209,5 @@ if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1].endswith(".replay"):
         run_replay_ui(sys.argv[1])
     else:
-        from loader import load_initial_state
+        from splendor.loader import load_initial_state
         run_ui(load_initial_state(2))
